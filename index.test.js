@@ -143,26 +143,70 @@ describe('getGuidKey', () => {
 });
 
 describe('getSlugifiedKey', () => {
-  it('generates key with gh- prefix and slugified name', () => {
+  it('generates key with gh- prefix, owner, repo, and workflow name', () => {
     const event = {
-      workflow: { name: 'Deploy Production' }
-    };
-    expect(getSlugifiedKey(event)).toBe('gh-deploy-production');
-  });
-
-  it('handles workflow names with special characters', () => {
-    const event = {
+      repository: { full_name: 'acme/api' },
       workflow: { name: 'CI/CD (Main)' }
     };
-    expect(getSlugifiedKey(event)).toBe('gh-cicd-main');
+    expect(getSlugifiedKey(event)).toBe('gh-acme-api-cicd-main');
+  });
+
+  it('generates distinct keys for the same workflow name in different repositories', () => {
+    const apiEvent = {
+      repository: { full_name: 'acme/api' },
+      workflow: { name: 'CI' }
+    };
+    const webEvent = {
+      repository: { full_name: 'acme/web' },
+      workflow: { name: 'CI' }
+    };
+    expect(getSlugifiedKey(apiEvent)).toBe('gh-acme-api-ci');
+    expect(getSlugifiedKey(webEvent)).toBe('gh-acme-web-ci');
+    expect(getSlugifiedKey(apiEvent)).not.toBe(getSlugifiedKey(webEvent));
+  });
+
+  it('shortens keys over 100 characters with a deterministic hash suffix', () => {
+    const first = getSlugifiedKey({
+      repository: { full_name: 'open-telemetry/opentelemetry-java-instrumentation' },
+      workflow: { name: 'PR build Security Manager test app images for smoke tests' }
+    });
+    const second = getSlugifiedKey({
+      repository: { full_name: 'open-telemetry/opentelemetry-java-instrumentation' },
+      workflow: { name: 'PR build Security Manager test app images for smoke tests v2' }
+    });
+
+    expect(first.length).toBeLessThanOrEqual(100);
+    expect(second.length).toBeLessThanOrEqual(100);
+    expect(first).toMatch(/^gh-open-telemetry-opentelemetry-java-instrumentation-[a-z0-9-]+-[0-9a-f]{8}$/);
+    expect(first).not.toContain('--');
+    expect(first).toBe(getSlugifiedKey({
+      repository: { full_name: 'open-telemetry/opentelemetry-java-instrumentation' },
+      workflow: { name: 'PR build Security Manager test app images for smoke tests' }
+    }));
+    expect(first).not.toBe(second);
   });
 });
 
 describe('getKey', () => {
-  it('defaults to slugified format', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('defaults to slugified format with owner and repository', () => {
     const event = {
       workflow: { name: 'Deploy Production' },
-      repository: { id: 123456 }
+      repository: { id: 123456, full_name: 'acme/api' }
+    };
+    expect(getKey(event)).toBe('gh-acme-api-deploy-production');
+  });
+
+  it('supports slugified-workflow legacy format', () => {
+    jest.spyOn(core, 'getInput').mockImplementation((name) => (
+      name === 'key_format' ? 'slugified-workflow' : ''
+    ));
+    const event = {
+      workflow: { name: 'Deploy Production' },
+      repository: { id: 123456, full_name: 'acme/api' }
     };
     expect(getKey(event)).toBe('gh-deploy-production');
   });
@@ -245,7 +289,7 @@ describe('run', () => {
     jest.spyOn(core, 'debug').mockImplementation(() => {});
     const setSecretSpy = jest.spyOn(core, 'setSecret').mockImplementation(() => {});
 
-    const putSpy = jest.fn().mockResolvedValue({ key: 'gh-nightly-sync' });
+    const putSpy = jest.fn().mockResolvedValue({ key: 'gh-monitor-io-demo-nightly-sync' });
     const pingSpy = jest.fn().mockResolvedValue(true);
     function FakeMonitor(key) {
       this.key = key;
@@ -260,7 +304,7 @@ describe('run', () => {
       type: 'job',
       platform: 'github actions',
       name: 'Nightly Sync',
-      key: 'gh-nightly-sync',
+      key: 'gh-monitor-io-demo-nightly-sync',
       group: 'ci-jobs',
       notify: ['ops-alerts'],
     }));
